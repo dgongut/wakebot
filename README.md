@@ -13,7 +13,12 @@
 
 Despierta mediante Wake on LAN dispositivos en tu red
 
+<!-- dockerhub:skip -->
 ¿Lo buscas en [![](https://badgen.net/badge/icon/docker?icon=docker&label)](https://hub.docker.com/r/dgongut/wakebot)?
+<!-- /dockerhub:skip -->
+<!-- dockerhub:only
+📦 Código fuente, incidencias y documentación completa en [GitHub](https://github.com/dgongut/wakebot).
+-->
 
 🖼️ Si deseas establecerle el icono al bot de telegram, te dejo [aquí](https://raw.githubusercontent.com/dgongut/pictures/main/WakeBot/WakeBot.png) el icono en alta resolución. Solo tienes que descargarlo y mandárselo al @BotFather en la opción de BotPic.
 
@@ -52,6 +57,7 @@ services:
         tty: true
 ```
 
+<!-- dockerhub:skip -->
 ---
 
 ## Solo para desarrolladores - Ejecución con código local
@@ -144,3 +150,4 @@ Los valores `${...}` se leen automáticamente del fichero `.env` que se encuentr
 Para levantarlo habría que ejecutar en la raíz del repositorio: `docker compose up -d`
 
 Para detenerlo y probar nuevos cambios habría que ejecutar en esa ruta: `docker compose down --rmi`
+<!-- /dockerhub:skip -->
