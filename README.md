@@ -50,12 +50,21 @@ services:
             #- LANGUAGE=ES
         volumes:
             - /ruta/para/guardar/las/programaciones:/app/data # CAMBIAR LA PARTE IZQUIERDA
+            #- /ruta/a/tu/ssh:/root/.ssh:ro # Solo si vas a apagar/reiniciar por SSH
         image: dgongut/wakebot:latest
         container_name: wakebot
         restart: always
         network_mode: host
         tty: true
 ```
+
+### Apagar y reiniciar por SSH
+
+Además de despertar dispositivos, el bot puede apagarlos y reiniciarlos por SSH con `/shutdown` y `/reboot` (ambos piden confirmación). El SSH de cada dispositivo se configura al añadirlo con `/add` o después con `/ssh`: destino `usuario@host` y comandos de apagado/reinicio editables (`poweroff`/`reboot` por defecto; en un Windows con OpenSSH, `shutdown /s /t 0` y `shutdown /r /t 0`).
+
+La autenticación es solo por clave, nunca por contraseña: monta en el contenedor un volumen con tu clave privada y el `known_hosts` en `/root/.ssh` (solo lectura, como en el compose de ejemplo), autoriza la clave pública en cada equipo y asegúrate de que el usuario SSH puede ejecutar el comando de apagado/reinicio en esa máquina.
+
+Al apagarse o reiniciarse, el equipo suele cortar la conexión SSH antes de devolver el código de salida (ssh sale con 255). El bot lo distingue de un fallo de conexión y lo reporta como comando enviado.
 
 <!-- dockerhub:skip -->
 ---
@@ -75,6 +84,7 @@ wakebot/
 ├── config.py
 ├── wakebot.py
 ├── device_store.py
+├── power.py
 └── locale
     ├── en.json
     └── es.json
@@ -113,7 +123,7 @@ FROM alpine:3.24.1
 
 WORKDIR /app
 
-RUN apk add --no-cache python3 py3-pip tzdata
+RUN apk add --no-cache python3 py3-pip tzdata openssh-client
 
 COPY requirements.txt .
 RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt
@@ -137,6 +147,7 @@ services:
             #- LANGUAGE=${LANGUAGE:-ES}
         volumes:
             - ./data:/app/data
+            #- ./ssh:/root/.ssh:ro # Clave privada y known_hosts para apagar/reiniciar por SSH
         build:
           context: .
           dockerfile: ./Dockerfile_local

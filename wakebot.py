@@ -14,6 +14,7 @@ import sys
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import device_store
+import power
 
 VERSION = "1.1.0"
 MAX_NAME_LENGTH = 46
@@ -92,7 +93,7 @@ BOT_INFO = bot.get_me()
 BOT_USERNAME = BOT_INFO.username
 BOT_ID = BOT_INFO.id
 
-@bot.message_handler(commands=["start", "wake", "list", "add", "remove", "rename", "version", "donate"])
+@bot.message_handler(commands=["start", "wake", "shutdown", "reboot", "list", "add", "remove", "rename", "ssh", "version", "donate"])
 def command_controller(message):
 	userId = message.from_user.id
 	comando = message.text.split(' ', 1)[0]
@@ -123,6 +124,15 @@ def command_controller(message):
 
 	elif comando in ('/wake', f'/wake@{BOT_USERNAME}'):
 		send_device_list(action_prefix="wake", emoji="⚡️", prompt_key="wake_message", show_status=True)
+
+	elif comando in ('/shutdown', f'/shutdown@{BOT_USERNAME}'):
+		send_device_list(action_prefix="shutdown", emoji="⏻", prompt_key="shutdown_message", show_status=True, only_ssh=True)
+
+	elif comando in ('/reboot', f'/reboot@{BOT_USERNAME}'):
+		send_device_list(action_prefix="reboot", emoji="🔄", prompt_key="reboot_message", show_status=True, only_ssh=True)
+
+	elif comando in ('/ssh', f'/ssh@{BOT_USERNAME}'):
+		send_device_list(action_prefix="ssh", emoji="🔑", prompt_key="ssh_message")
 
 	elif comando in ('/list', f'/list@{BOT_USERNAME}'):
 		send_device_details()
@@ -187,6 +197,24 @@ def button_controller(call):
 	if command == "remove":
 		remove_device(name)
 		send_message(message=get_text("device_removed", name, mac, ip))
+
+	if command in ("shutdown", "reboot"):
+		markup = InlineKeyboardMarkup(row_width = 1)
+		markup.add(InlineKeyboardButton(get_text("button_confirm_" + command), callback_data=f"confirm_{command}|{mac}"))
+		markup.add(InlineKeyboardButton(get_text("button_cancel"), callback_data="cerrar"))
+		send_message(message=get_text("confirm_" + command, name), reply_markup=markup)
+
+	if command in ("confirm_shutdown", "confirm_reboot"):
+		reboot = command == "confirm_reboot"
+		threading.Thread(target=run_power, args=(device[0], reboot)).start()
+
+	if command == "ssh":
+		if device_data.pop(userId, None) is not None:
+			delayed_delete_in_thread(message=get_text("cancel_input"), seconds=10)
+		device_data[userId] = {'state': 'asking_ssh', 'existing_mac': mac, 'name': name, 'mac': mac, 'ip': ip}
+		markup = InlineKeyboardMarkup(row_width = 1)
+		markup.add(InlineKeyboardButton(get_text("button_cancel"), callback_data="cancelAdd"))
+		send_message(message=get_text("input_ssh", name), reply_markup=markup)
 
 	if command == "rename":
 		if device_data.pop(userId, None) is not None:
@@ -257,12 +285,33 @@ def handle_message(message):
 			send_message(message=get_text("input_ip_invalid"))
 			return
 		device_data[userId]['ip'] = text
-		name = device_data[userId]['name']
-		mac = device_data[userId]['mac']
-		ip = device_data[userId]['ip']
-		add_device(name, mac, ip)
-		send_message(message=get_text("device_added", name, mac, ip))
-		device_data.pop(userId, None)
+		device_data[userId]['state'] = 'asking_ssh'
+		markup = InlineKeyboardMarkup(row_width = 1)
+		markup.add(InlineKeyboardButton(get_text("button_cancel"), callback_data="cancelAdd"))
+		send_message(message=get_text("input_ssh", device_data[userId]['name']), reply_markup=markup)
+
+	elif state == 'asking_ssh':
+		if text == '-':
+			finish_ssh_input(userId, "", "", "")
+			return
+		if not re.match(r'^[^\s@|]+@[^\s@|]+$', text):
+			send_message(message=get_text("input_ssh_invalid"))
+			return
+		device_data[userId]['ssh'] = text
+		device_data[userId]['state'] = 'asking_shutdown_cmd'
+		markup = InlineKeyboardMarkup(row_width = 1)
+		markup.add(InlineKeyboardButton(get_text("button_cancel"), callback_data="cancelAdd"))
+		send_message(message=get_text("input_shutdown_cmd"), reply_markup=markup)
+
+	elif state == 'asking_shutdown_cmd':
+		device_data[userId]['shutdown'] = '' if text == '-' else text
+		device_data[userId]['state'] = 'asking_reboot_cmd'
+		markup = InlineKeyboardMarkup(row_width = 1)
+		markup.add(InlineKeyboardButton(get_text("button_cancel"), callback_data="cancelAdd"))
+		send_message(message=get_text("input_reboot_cmd"), reply_markup=markup)
+
+	elif state == 'asking_reboot_cmd':
+		finish_ssh_input(userId, device_data[userId].get('ssh', ''), device_data[userId].get('shutdown', ''), '' if text == '-' else text)
 
 	elif state == 'asking_new_name':
 		old_name = device_data[userId]['old_name']
@@ -272,6 +321,34 @@ def handle_message(message):
 		rename_device(old_name, text)
 		send_message(message=get_text("device_renamed", old_name, text))
 		device_data.pop(userId, None)
+
+def finish_ssh_input(userId, ssh, shutdown, reboot):
+	data = device_data.pop(userId, {})
+	name = data.get('name')
+	mac = data.get('mac')
+	ip = data.get('ip')
+	if data.get('existing_mac'):
+		device_store.set_ssh(DEVICES_FILE_PATH, mac, ssh, shutdown, reboot)
+		send_message(message=get_text("ssh_saved", name, ssh) if ssh else get_text("ssh_removed", name))
+	else:
+		add_device(name, mac, ip, ssh, shutdown, reboot)
+		send_message(message=get_text("device_added", name, mac, ip))
+
+def run_power(device, reboot):
+	name = device['name']
+	action = "reboot" if reboot else "shutdown"
+	ok, code, detail = power.power(device, reboot=reboot)
+	detail = detail.replace('`', "'")
+	if ok:
+		send_message(message=get_text(f"device_{action}_sent" if code == "sent" else f"device_{action}", name))
+	elif code == "no_ssh":
+		send_message(message=get_text("power_no_ssh", name))
+	elif code == "timeout":
+		send_message(message=get_text("power_timeout", name))
+	elif code == "ssh":
+		send_message(message=get_text("power_ssh_error", name, detail))
+	else:
+		send_message(message=get_text("power_error", name, detail))
 
 def delayed_delete(message, seconds):
 	x = send_message(message=message)
@@ -290,8 +367,8 @@ def store_device_json(devices):
 def read_devices_json():
 	return device_store.read_devices(DEVICES_FILE_PATH)
 
-def add_device(name, mac, ip):
-	device_store.add_device(DEVICES_FILE_PATH, name, mac, ip)
+def add_device(name, mac, ip, ssh="", shutdown="", reboot=""):
+	device_store.add_device(DEVICES_FILE_PATH, name, mac, ip, ssh, shutdown, reboot)
 
 def remove_device(name):
 	device_store.remove_device(DEVICES_FILE_PATH, name)
@@ -319,12 +396,18 @@ def is_device_online(ip):
 	except Exception:
 		return False
 
-def send_device_list(action_prefix, emoji, prompt_key, show_status=False):
+def send_device_list(action_prefix, emoji, prompt_key, show_status=False, only_ssh=False):
 	try:
 		devices = read_devices_json()
 	except Exception as e:
 		error(get_text("error_reading_devices_file", e))
 		devices = []
+
+	if only_ssh:
+		devices = [device for device in devices if device.get('ssh')]
+		if not devices:
+			send_message(message=get_text("empty_ssh"), parse_mode="html")
+			return
 
 	if not devices:
 		send_message(message=get_text("empty_file"), parse_mode="html")
@@ -367,6 +450,8 @@ def send_device_details():
 		has_duplicates = has_duplicates or duplicated
 		warn = " ⚠️" if duplicated else ""
 		lines.append(get_text("list_item", i, device['name'], warn, device['mac'], device['ip']))
+		if device.get('ssh'):
+			lines.append(get_text("list_item_ssh", device['ssh']))
 
 	if has_duplicates:
 		lines.append("")
@@ -400,6 +485,9 @@ if __name__ == '__main__':
 	bot.set_my_commands([
 		telebot.types.BotCommand("/start", get_text("menu_start")),
 		telebot.types.BotCommand("/wake", get_text("menu_wake")),
+		telebot.types.BotCommand("/shutdown", get_text("menu_shutdown")),
+		telebot.types.BotCommand("/reboot", get_text("menu_reboot")),
+		telebot.types.BotCommand("/ssh", get_text("menu_ssh")),
 		telebot.types.BotCommand("/list", get_text("menu_list")),
 		telebot.types.BotCommand("/add", get_text("menu_add")),
 		telebot.types.BotCommand("/remove", get_text("menu_remove")),

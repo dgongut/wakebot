@@ -78,6 +78,41 @@ class DeviceStoreTest(unittest.TestCase):
 		device_store.rename_device(self.path, "unknown", "workstation")
 		self.assertEqual(device_store.read_devices(self.path)[0]["name"], "pc")
 
+	def test_add_device_without_ssh_keeps_old_format(self):
+		device_store.add_device(self.path, "pc", "aa:bb:cc:dd:ee:ff", "192.168.1.10")
+		self.assertEqual(
+			device_store.read_devices(self.path),
+			[{"name": "pc", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.10"}],
+		)
+
+	def test_add_device_with_ssh_and_commands(self):
+		device_store.add_device(
+			self.path, "pc", "aa:bb:cc:dd:ee:ff", "192.168.1.10",
+			ssh="user@192.168.1.10", shutdown="shutdown /s /t 0", reboot="shutdown /r /t 0",
+		)
+		device = device_store.read_devices(self.path)[0]
+		self.assertEqual(device["ssh"], "user@192.168.1.10")
+		self.assertEqual(device["shutdown"], "shutdown /s /t 0")
+		self.assertEqual(device["reboot"], "shutdown /r /t 0")
+
+	def test_set_ssh_on_existing_device(self):
+		device_store.add_device(self.path, "pc", "aa:bb:cc:dd:ee:ff", "192.168.1.10")
+		device_store.set_ssh(self.path, "aa:bb:cc:dd:ee:ff", "user@192.168.1.10")
+		device = device_store.read_devices(self.path)[0]
+		self.assertEqual(device["ssh"], "user@192.168.1.10")
+		self.assertNotIn("shutdown", device)
+
+	def test_set_ssh_empty_removes_ssh_fields(self):
+		device_store.add_device(
+			self.path, "pc", "aa:bb:cc:dd:ee:ff", "192.168.1.10",
+			ssh="user@192.168.1.10", shutdown="poweroff", reboot="reboot",
+		)
+		device_store.set_ssh(self.path, "aa:bb:cc:dd:ee:ff", "")
+		device = device_store.read_devices(self.path)[0]
+		self.assertNotIn("ssh", device)
+		self.assertNotIn("shutdown", device)
+		self.assertNotIn("reboot", device)
+
 	def test_rename_by_name_does_not_touch_devices_sharing_mac(self):
 		device_store.add_device(self.path, "pc", "aa:bb:cc:dd:ee:01", "192.168.1.10")
 		device_store.add_device(self.path, "pc-dup", "aa:bb:cc:dd:ee:01", "192.168.1.11")

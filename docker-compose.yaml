@@ -10,6 +10,7 @@ services:
             #- LANGUAGE=${LANGUAGE:-ES}
         volumes:
             - ./data:/app/data
+            #- ./ssh:/root/.ssh:ro # Clave privada y known_hosts para apagar/reiniciar por SSH
         build:
           context: .
           dockerfile: ./Dockerfile_local

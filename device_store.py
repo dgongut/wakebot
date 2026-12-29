@@ -20,9 +20,36 @@ def store_devices(path, devices):
 	with open(path, 'w') as archivo:
 		json.dump(devices, archivo, indent=4)
 
-def add_device(path, name, mac, ip):
+def add_device(path, name, mac, ip, ssh="", shutdown="", reboot=""):
 	devices = read_devices(path)
-	devices.append({'name': name, 'mac': mac, 'ip': ip})
+	device = {'name': name, 'mac': mac, 'ip': ip}
+	# Los campos SSH son opcionales: sin destino no se puede apagar ni
+	# reiniciar, y los comandos vacíos usan los de power.py por defecto.
+	if ssh:
+		device['ssh'] = ssh
+	if shutdown:
+		device['shutdown'] = shutdown
+	if reboot:
+		device['reboot'] = reboot
+	devices.append(device)
+	store_devices(path, devices)
+
+def set_ssh(path, mac, ssh, shutdown="", reboot=""):
+	devices = read_devices(path)
+	for device in devices:
+		if device['mac'] == mac:
+			if ssh:
+				device['ssh'] = ssh
+			else:
+				device.pop('ssh', None)
+			if shutdown:
+				device['shutdown'] = shutdown
+			else:
+				device.pop('shutdown', None)
+			if reboot:
+				device['reboot'] = reboot
+			else:
+				device.pop('reboot', None)
 	store_devices(path, devices)
 
 def remove_device(path, name):
