@@ -1,22 +1,6 @@
-# Datos sensibles y locales (no deben entrar en la imagen)
-.env
-.env-example
-
-# Datos del bot
-data/
-
-# Git
-.git/
-.gitignore
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-
-# Tests y documentación
-test_*.py
-README.md
-LICENSE
+# Solo entran src/ y requirements.txt
+*
+!src/
+!requirements.txt
+**/__pycache__/
+**/*.py[cod]

@@ -1,0 +1,89 @@
+# Una casa con dos redes y equipos que se apagan y se despiertan, para probar el
+# bot sin tocar ninguno de verdad, también en un Mac o un Windows, donde
+# network_mode: host no llega a la red. Se maneja con lab.sh
+#
+#   casa    10.77.1.0/24    el bot, nas, servidor, raspberry y pc-salon (apagado)
+#   taller  10.77.20.0/24   pi-taller y pc-taller (apagado)
+#
+# Las une un router que, como casi todos, no deja pasar la difusión dirigida
+name: wakebot-lab
+
+x-environment: &environment
+    BOOT_SECONDS: ${BOOT_SECONDS:-8}
+
+x-machine: &machine
+    environment: *environment
+    build: .
+    image: wakebot-lab-machine
+    cap_add: [NET_ADMIN]
+    init: false
+
+services:
+    wakebot:
+        container_name: lab-wakebot
+        build:
+            context: ../..
+            dockerfile: dev/Dockerfile_local
+        env_file: [{ path: ../../.env, required: false }] # lab.sh check no lo necesita
+        environment:
+            - TELEMETRY=false
+        volumes:
+            - ./data:/app/data
+        cap_add: [NET_ADMIN]
+        entrypoint: ["sh", "-c", "ip route replace 10.77.20.0/24 via 10.77.1.254; exec python3 wakebot.py"]
+        networks: { casa: { ipv4_address: 10.77.1.5 } }
+        depends_on: [router]
+
+    router:
+        container_name: lab-router
+        image: alpine:3.25.1
+        command: sleep infinity
+        cap_add: [NET_ADMIN] # Para que check.py le haga olvidar las MAC
+        init: true
+        sysctls: [net.ipv4.ip_forward=1]
+        networks:
+            casa: { ipv4_address: 10.77.1.254 }
+            taller: { ipv4_address: 10.77.20.254 }
+
+    nas:
+        <<: *machine
+        container_name: lab-nas
+        hostname: nas
+        networks: { casa: { ipv4_address: 10.77.1.10, mac_address: "02:77:01:00:00:10" } }
+
+    servidor:
+        <<: *machine
+        container_name: lab-servidor
+        hostname: servidor
+        networks: { casa: { ipv4_address: 10.77.1.20, mac_address: "02:77:01:00:00:20" } }
+
+    raspberry:
+        <<: *machine
+        container_name: lab-raspberry
+        hostname: raspberry
+        networks: { casa: { ipv4_address: 10.77.1.40, mac_address: "02:77:01:00:00:40" } }
+
+    pc-salon:
+        <<: *machine
+        container_name: lab-pc-salon
+        hostname: pc-salon
+        environment: { <<: *environment, START: "off" }
+        networks: { casa: { ipv4_address: 10.77.1.35, mac_address: "02:77:01:00:00:35" } }
+
+    pi-taller:
+        <<: *machine
+        container_name: lab-pi-taller
+        hostname: pi-taller
+        environment: { <<: *environment, ROUTE: 10.77.1.0/24 via 10.77.20.254 }
+        networks: { taller: { ipv4_address: 10.77.20.10, mac_address: "02:77:20:00:00:10" } }
+
+    pc-taller:
+        <<: *machine
+        container_name: lab-pc-taller
+        hostname: pc-taller
+        environment: { <<: *environment, START: "off", ROUTE: 10.77.1.0/24 via 10.77.20.254 }
+        networks: { taller: { ipv4_address: 10.77.20.15, mac_address: "02:77:20:00:00:15" } }
+
+networks:
+    casa: { ipam: { config: [{ subnet: 10.77.1.0/24 }] } }
+    taller: { ipam: { config: [{ subnet: 10.77.20.0/24 }] } }

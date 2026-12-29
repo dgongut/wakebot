@@ -1,0 +1,132 @@
+name: CI
+
+# En cada push y PR: los tests, y que la imagen se construya y arranque. Al subir
+# un tag v*, además, publica en Docker Hub la imagen de esa versión, para todas
+# las arquitecturas, y su descripción, que sale del README. Se construye aquí y no
+# en el equipo de nadie para que cualquiera pueda comprobar que lo que hay en
+# Docker Hub es lo que tiene el tag:
+#
+#   gh attestation verify oci://docker.io/dgongut/wakebot:<versión> --owner dgongut
+#
+# Si una publicación falla a medias se repite a mano desde Actions, eligiendo el
+# tag en «Use workflow from». Lanzada sobre main solo pasa las pruebas.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: dgongut/wakebot
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # La versión que trae la imagen (alpine 3.25)
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - run: pip install -r requirements.txt pyflakes
+
+      - name: pyflakes
+        run: python -m pyflakes src tests dev
+
+      - name: Tests
+        run: python -m unittest discover -s tests
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Construir la imagen con este código
+        run: docker build -f dev/Dockerfile_local -t wakebot:ci .
+
+      # «python3 wakebot.py» en /app es la orden de las versiones anteriores, y la
+      # que se puede quedar un contenedor al actualizarlo sin su compose
+      - name: Arranca con la orden de siempre, y dice qué le falta
+        run: |
+          output=$(docker run --rm --entrypoint python3 -w /app wakebot:ci wakebot.py 2>&1 || true)
+          echo "$output"
+          echo "$output" | grep -q TELEGRAM_TOKEN
+
+  # El bot contra una casa simulada: despertar, apagar y reiniciar de verdad
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: dev/lab/lab.sh check
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Lo que necesita la firma: con qué firmar y dónde guardarla
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: El tag es la versión del código
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          code="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' src/config.py)"
+          dockerfile="$(sed -n 's/^ARG VERSION=\(.*\)$/\1/p' Dockerfile)"
+          if [ "${tag}" != "${code}" ] || [ "${tag}" != "${dockerfile}" ]; then
+            echo "::error::el tag ${GITHUB_REF_NAME} no es la VERSION de src/config.py (${code}) ni la del Dockerfile (${dockerfile})"
+            exit 1
+          fi
+          echo "version=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_OUTPUT}"
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Todas menos amd64 se construyen emuladas
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/build-push-action@v7
+        id: build
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/ppc64le,linux/s390x
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          build-args: |
+            BUILD_DATE=${{ steps.version.outputs.date }}
+            VCS_REF=${{ github.sha }}
+
+      - uses: actions/attest@v4
+        with:
+          subject-name: index.docker.io/${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  # La descripción, después de la imagen: que no cuente lo que aún no se puede
+  # descargar. Los retoques del README entre versiones los sube
+  # dockerhub-description.yml al llegar a main
+  description:
+    needs: publish
+    uses: dgongut/.github/.github/workflows/dockerhub-description.yml@main
+    secrets: inherit

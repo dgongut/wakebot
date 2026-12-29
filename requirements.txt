@@ -1,2 +1,5 @@
-pyTelegramBotAPI==4.34.0
+pyTelegramBotAPI==4.38.1
 wakeonlan==4.0.0
+# Cliente de las estadísticas anónimas, de dgongut/telemetry (sin PyPI). Va por el
+# commit del tag client-v1.0.0 y no por el tag, que se puede mover
+dgongut-telemetry @ https://github.com/dgongut/telemetry/archive/5122dbba55968823ff5dd64da4c8419df31a512c.zip#subdirectory=clients/python
